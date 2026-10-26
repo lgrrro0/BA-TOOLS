@@ -1,0 +1,143 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="RFI Board" Height="760" Width="1360" MinHeight="520" MinWidth="980"
+        WindowStartupLocation="CenterScreen" ShowInTaskbar="False">
+    <Window.Resources>
+        <!-- Cell colors by value -->
+        <Style x:Key="StatusCell" TargetType="DataGridCell">
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="#202020"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Internal}" Value="Unreviewed">
+                    <Setter Property="Background" Value="#FFF3B0"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Internal}" Value="Not applicable">
+                    <Setter Property="Background" Value="#E0E0E0"/>
+                    <Setter Property="Foreground" Value="#707070"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Internal}" Value="Waiting for answer">
+                    <Setter Property="Background" Value="#FFD29A"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Internal}" Value="Waiting for information">
+                    <Setter Property="Background" Value="#E3C8F2"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Internal}" Value="Answered - to incorporate">
+                    <Setter Property="Background" Value="#BBDDF8"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Internal}" Value="Resolved">
+                    <Setter Property="Background" Value="#BFE8C2"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="PriorityCell" TargetType="DataGridCell">
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="#202020"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Priority}" Value="High">
+                    <Setter Property="Background" Value="#F4A6A0"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Priority}" Value="Medium">
+                    <Setter Property="Background" Value="#FFD29A"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Priority}" Value="Low">
+                    <Setter Property="Background" Value="#BFE8C2"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="ProcoreCell" TargetType="DataGridCell">
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="#202020"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Procore}" Value="Open">
+                    <Setter Property="Background" Value="#BBDDF8"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Procore}" Value="Closed">
+                    <Setter Property="Background" Value="#BFE8C2"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Procore}" Value="Draft">
+                    <Setter Property="Background" Value="#E0E0E0"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+    <DockPanel Margin="10">
+        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <TextBlock Text="Search" VerticalAlignment="Center" Margin="0,0,6,0"/>
+            <TextBox x:Name="search_tb" Width="190" VerticalContentAlignment="Center" TextChanged="filter_changed"/>
+            <TextBlock Text="Show" VerticalAlignment="Center" Margin="14,0,6,0"/>
+            <ComboBox x:Name="view_cb" Width="200" SelectionChanged="filter_changed"/>
+            <TextBlock Text="Procore" VerticalAlignment="Center" Margin="14,0,6,0"/>
+            <ComboBox x:Name="procore_cb" Width="90" SelectionChanged="filter_changed"/>
+            <TextBlock Text="Contractor" VerticalAlignment="Center" Margin="14,0,6,0"/>
+            <ComboBox x:Name="contractor_cb" Width="230" SelectionChanged="filter_changed"/>
+            <CheckBox x:Name="updated_chk" Content="Updated in Procore only" VerticalAlignment="Center"
+                      Margin="14,0,0,0" Click="filter_changed"/>
+            <TextBlock x:Name="count_tb" VerticalAlignment="Center" Margin="14,0,0,0" Foreground="Gray"/>
+        </WrapPanel>
+
+        <DockPanel DockPanel.Dock="Right" Width="340" Margin="10,0,0,0">
+            <TextBlock x:Name="sel_tb" DockPanel.Dock="Top" FontWeight="Bold" TextWrapping="Wrap" Margin="0,0,0,8"/>
+            <Grid DockPanel.Dock="Top">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="70"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <TextBlock Text="Status" VerticalAlignment="Center"/>
+                <ComboBox x:Name="status_cb" Grid.Column="1" Margin="0,0,0,6"/>
+                <TextBlock Text="Priority" Grid.Row="1" VerticalAlignment="Center"/>
+                <ComboBox x:Name="priority_cb" Grid.Row="1" Grid.Column="1" Margin="0,0,0,6"/>
+            </Grid>
+            <TextBlock Text="Notes" DockPanel.Dock="Top" Margin="0,0,0,2"/>
+            <TextBox x:Name="notes_tb" DockPanel.Dock="Top" Height="110" AcceptsReturn="True" TextWrapping="Wrap"
+                     VerticalScrollBarVisibility="Auto"/>
+            <Button x:Name="apply_b" DockPanel.Dock="Top" Content="Apply to selected" Height="28" Margin="0,8,0,0"
+                    Click="apply_click"/>
+            <UniformGrid DockPanel.Dock="Top" Columns="2" Margin="0,6,0,0">
+                <Button x:Name="na_b" Content="Not applicable" Height="26" Margin="0,0,3,0" Click="not_applicable_click"/>
+                <Button x:Name="reviewed_b" Content="Mark as reviewed" Height="26" Margin="3,0,0,0" Click="reviewed_click"/>
+            </UniformGrid>
+            <Button DockPanel.Dock="Bottom" Content="Close" Height="26" Margin="0,8,0,0" Click="close_click"/>
+            <TextBox x:Name="detail_tb" Margin="0,10,0,0" IsReadOnly="True" TextWrapping="Wrap"
+                     VerticalScrollBarVisibility="Auto" BorderThickness="0" Background="#F5F5F5" Padding="6"/>
+        </DockPanel>
+
+        <DataGrid x:Name="grid" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Extended"
+                  SelectionUnit="FullRow" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                  HorizontalGridLinesBrush="#E0E0E0" CanUserResizeRows="False"
+                  SelectionChanged="selection_changed">
+            <DataGrid.RowStyle>
+                <Style TargetType="DataGridRow">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding Internal}" Value="Not applicable">
+                            <Setter Property="Foreground" Value="Gray"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding Internal}" Value="Unreviewed">
+                            <Setter Property="FontStyle" Value="Italic"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding Updated}" Value="Updated">
+                            <Setter Property="FontWeight" Value="Bold"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </DataGrid.RowStyle>
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="RFI" Binding="{Binding Number}" Width="50"/>
+                <DataGridTextColumn Header="Procore" Binding="{Binding Updated}" Width="62"/>
+                <DataGridTextColumn Header="Subject" Binding="{Binding Subject}" Width="*" MinWidth="200"/>
+                <DataGridTextColumn Header="Status" Binding="{Binding Internal}" Width="150"
+                                    CellStyle="{StaticResource StatusCell}"/>
+                <DataGridTextColumn Header="Priority" Binding="{Binding Priority}" SortMemberPath="Rank" Width="62"
+                                    CellStyle="{StaticResource PriorityCell}"/>
+                <DataGridTextColumn Header="Procore status" Binding="{Binding Procore}" Width="92"
+                                    CellStyle="{StaticResource ProcoreCell}"/>
+                <DataGridTextColumn Header="Due" Binding="{Binding Due}" Width="82"/>
+                <DataGridTextColumn Header="Ball in court" Binding="{Binding Ball}" Width="120"/>
+                <DataGridTextColumn Header="Responsible contractor" Binding="{Binding Contractor}" Width="170"/>
+            </DataGrid.Columns>
+        </DataGrid>
+    </DockPanel>
+</Window>

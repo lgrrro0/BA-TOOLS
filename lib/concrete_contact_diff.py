@@ -424,7 +424,7 @@ def snapshot(d, e, param_names):
     fam, typ = fam_type(d, e)
     bb = e.get_BoundingBox(None)
     snap = {
-        'category': e.Category.Name, 'family': fam, 'type': typ,
+        'category': e.Category.Name if e.Category is not None else '', 'family': fam, 'type': typ,
         'type_id': eid(e.GetTypeId()),
         'bbox': [bb.Min.X, bb.Min.Y, bb.Min.Z, bb.Max.X, bb.Max.Y, bb.Max.Z] if bb else None,
         'params': {},

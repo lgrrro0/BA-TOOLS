@@ -4,7 +4,7 @@ deleted elements in contact with the concrete in the whole model, inside the
 section box of a 3D view, or inside a scope box. Generates an HTML report with a 3D viewer,
 including grids and levels for reference.
 
-Shift+click: change the folder where reports are saved."""
+The folder where the report is saved is asked on every run."""
 __title__ = "Compare\nZone"
 __author__ = "Luis Guerrero"
 
@@ -13,7 +13,7 @@ import datetime
 import json
 import re
 
-from pyrevit import forms, script, revit, DB, EXEC_PARAMS
+from pyrevit import forms, script, revit, DB
 
 import concrete_contact_diff as ccd
 
@@ -137,13 +137,10 @@ while tolerance is None:
         tolerance = None
 cfg.tolerance_mm = tolerance
 
-# Output folder (asked once; Shift+click to change it)
-out_root = cfg.get_option('out_root', '')
-if EXEC_PARAMS.config_mode or not out_root or not os.path.isdir(out_root):
-    out_root = forms.pick_folder(title='Folder to save the reports')
-    if not out_root:
-        script.exit()
-    cfg.out_root = out_root
+# Output folder (asked on every run)
+out_root = forms.pick_folder(title='Folder to save the report')
+if not out_root:
+    script.exit()
 script.save_config()
 
 stamp = datetime.datetime.now().strftime('%Y%m%d_%H%M')
