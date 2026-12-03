@@ -1,4 +1,6 @@
 layout:
   - Import Types from CSV
   - Export Types (Inches)
+  - Export Types (Inches Fractional)
   - Export Types (Feet-Inches)
+  - Export Types (Feet-Inches Fractional)

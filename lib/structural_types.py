@@ -1,13 +1,20 @@
 # -*- coding: utf-8 -*-
 """Structural types <-> CSV: shared profiles and helpers for the Structural
-Types buttons (import from CSV, export to CSV in inches or feet-inches).
+Family Types buttons (import from CSV, export to CSV in four length formats).
 
 CSV columns may carry a unit suffix in the header:
-    "Width (in)"     -> decimal inches, e.g. 18.5
-    "Width (ft)"     -> decimal feet, e.g. 1.5
-    "Width (ft-in)"  -> feet-inches, e.g. 1'-6"  or  1'-4 1/2"
-    "Width"          -> the profile's units (inches), as before
-Values written with ' or " are always read as feet-inches.
+    "Width (in)"          -> decimal inches, e.g. 18.5
+    "Width (in-frac)"     -> fractional inches, e.g. 18 1/2"
+    "Width (ft)"          -> decimal feet, e.g. 1.5
+    "Width (ft-in)"       -> feet-inches with decimal inches, e.g. 1'-6.5"
+    "Width (ft-in-frac)"  -> feet-inches with fractional inches, e.g. 1'-6 1/2"
+    "Width"               -> the profile's units (inches), as before
+Values written with ' or " are always read as feet-inches, so any of these
+formats is accepted in any column.
+
+Type names: when the length columns use a fractional format ("in-frac" or
+"ft-in-frac"), the import builds the new type names with fractional inches
+(C1 - 18 1/2" x 12"); otherwise with decimal inches (C1 - 18.5" x 12").
 """
 import csv
 import io
@@ -19,6 +26,18 @@ import Autodesk.Revit.DB as DB
 # Name of the Google Sheets file (only used to recognize the prefix it adds
 # when exporting each tab as CSV; update it if you rename the spreadsheet).
 SPREADSHEET_NAME = "Structural Family Types List"
+
+# Export formats (also the unit suffix written in the CSV headers) and the
+# label shown in the export report.
+EXPORT_FORMATS = {
+    'in': 'decimal inches',
+    'in-frac': 'fractional inches',
+    'ft-in': 'feet-inches (decimal inches)',
+    'ft-in-frac': 'feet-inches (fractional inches)',
+}
+FRACTIONAL_UNITS = ('in-frac', 'ft-in-frac')
+# units whose values go through parse_feet_inches (they may contain fractions)
+FRACTION_PARSED_UNITS = ('in-frac', 'ft-in', 'ft-in-frac')
 
 
 def _fmt_num(value):
@@ -52,16 +71,17 @@ def _fmt_num(value):
 #
 #   Common to all:
 #     units    : units of the numeric values in the CSV
-#     name_fn  : function that builds the new type name from the row
-#                (dict with that CSV's columns, values in `units`)
+#     name_fn  : function(row, f) that builds the new type name from the row
+#                (dict with that CSV's columns, values in `units`); f formats
+#                a length for the name (decimal or fractional inches)
 PROFILES = {
     "Rectangular Columns": {
         "kind": "family_symbol",
         "base_type_name": 'C1 - 12" x 12"',
         "units": DB.UnitTypeId.Inches,
         "param_map": {"Width": "Width", "Length": "Length"},
-        "name_fn": lambda row: '{0} - {1}" x {2}"'.format(
-            row["Mark Type"], _fmt_num(row["Width"]), _fmt_num(row["Length"])
+        "name_fn": lambda row, f: '{0} - {1}" x {2}"'.format(
+            row["Mark Type"], f(row["Width"]), f(row["Length"])
         ),
     },
     "Round Columns": {
@@ -69,8 +89,9 @@ PROFILES = {
         "base_family_name": "Round Column",
         "units": DB.UnitTypeId.Inches,
         "param_map": {"Diameter": "Diameter"},
-        "name_fn": lambda row: u"{0} - {1:.2f} Ø".format(
-            row["Mark Type"], float(row["Diameter"])
+        "name_fn": lambda row, f: u"{0} - {1} Ø".format(
+            row["Mark Type"],
+            "%.2f" % float(row["Diameter"]) if f is _fmt_num else f(row["Diameter"]) + '"'
         ),
     },
     "Concrete Walls": {
@@ -78,8 +99,8 @@ PROFILES = {
         "base_type_name": 'Cast in Place - 12"',
         "units": DB.UnitTypeId.Inches,
         "thickness_column": "Width",
-        "name_fn": lambda row: '{0} - {1}"'.format(
-            row["Mark Type"], _fmt_num(row["Width"])
+        "name_fn": lambda row, f: '{0} - {1}"'.format(
+            row["Mark Type"], f(row["Width"])
         ),
     },
     "CMU Walls": {
@@ -87,8 +108,8 @@ PROFILES = {
         "base_type_name": 'CMU - 06"',
         "units": DB.UnitTypeId.Inches,
         "thickness_column": "Width",
-        "name_fn": lambda row: '{0} - {1}"'.format(
-            row["Mark Type"], _fmt_num(row["Width"])
+        "name_fn": lambda row, f: '{0} - {1}"'.format(
+            row["Mark Type"], f(row["Width"])
         ),
     },
     "Grade Beams": {
@@ -96,8 +117,8 @@ PROFILES = {
         "base_type_name": 'GB1 - 12" x 24"',
         "units": DB.UnitTypeId.Inches,
         "param_map": {"Width": "Width", "Thickness": "Thickness"},
-        "name_fn": lambda row: '{0} - {1}" x {2}"'.format(
-            row["Mark Type"], _fmt_num(row["Width"]), _fmt_num(row["Thickness"])
+        "name_fn": lambda row, f: '{0} - {1}" x {2}"'.format(
+            row["Mark Type"], f(row["Width"]), f(row["Thickness"])
         ),
     },
     "Drilled Piers": {
@@ -105,8 +126,8 @@ PROFILES = {
         "base_type_name": u'16" Ø',
         "units": DB.UnitTypeId.Inches,
         "param_map": {"Diameter": "Diameter", "Depth": "Depth"},
-        "name_fn": lambda row: u'{0} - {1}" Ø x {2}"'.format(
-            row["Mark Type"], _fmt_num(row["Diameter"]), _fmt_num(row["Depth"])
+        "name_fn": lambda row, f: u'{0} - {1}" Ø x {2}"'.format(
+            row["Mark Type"], f(row["Diameter"]), f(row["Depth"])
         ),
     },
     "Slabs": {
@@ -114,8 +135,8 @@ PROFILES = {
         "base_type_name": 'Slab on Grade - 4"',
         "units": DB.UnitTypeId.Inches,
         "thickness_column": "Thickness",
-        "name_fn": lambda row: '{0} - {1}"'.format(
-            row["Mark Type"], _fmt_num(row["Thickness"])
+        "name_fn": lambda row, f: '{0} - {1}"'.format(
+            row["Mark Type"], f(row["Thickness"])
         ),
     },
 }
@@ -276,7 +297,7 @@ def parse_feet_inches(text):
 def to_internal(text, unit, profile_units):
     """CSV cell -> Revit internal units (feet). unit: 'in', 'ft', 'ft-in' or None."""
     t = (text or '').strip()
-    if "'" in t or '"' in t or unit == 'ft-in':
+    if "'" in t or '"' in t or unit in FRACTION_PARSED_UNITS:
         return parse_feet_inches(t)
     v = float(t)
     if unit == 'ft':
@@ -286,23 +307,68 @@ def to_internal(text, unit, profile_units):
     return DB.UnitUtils.ConvertToInternalUnits(v, profile_units)
 
 
+def _fraction_str(whole, frac, denom):
+    """(16, 8, 16) -> '16 1/2'   (0, 4, 16) -> '1/4'   (12, 0, 16) -> '12'"""
+    if not frac:
+        return '%d' % whole
+    g = _gcd(frac, denom)
+    f = '%d/%d' % (frac // g, denom // g)
+    return f if not whole else '%d %s' % (whole, f)
+
+
 def fmt_inches(feet):
     """1.5 -> 18   1.375 -> 16.5 (decimal inches, 1/16" precision)"""
     inches = round(feet * 12 * 16) / 16.0
     return ('%.4f' % inches).rstrip('0').rstrip('.')
 
 
-def fmt_feet_inches(feet, denom=16):
-    """1.5 -> 1'-6"   1.375 -> 1'-4 1/2"   0.5 -> 0'-6" """
+def fmt_fractional_inches(feet, denom=16):
+    """1.5 -> 18"   1.375 -> 16 1/2"   1/16 ft -> 3/4" (fractional inches)"""
+    sign = '-' if feet < 0 else ''
+    whole, frac = divmod(int(round(abs(feet) * 12 * denom)), denom)
+    return sign + _fraction_str(whole, frac, denom) + '"'
+
+
+def fmt_feet_inches(feet, denom=16, fractional=True):
+    """fractional:  1.5 -> 1'-6"   1.375 -> 1'-4 1/2"   0.5 -> 0'-6"
+    decimal:     1.5 -> 1'-6"   1.375 -> 1'-4.5" """
     sign = '-' if feet < 0 else ''
     total = int(round(abs(feet) * 12 * denom))
     ft, rem = divmod(total, 12 * denom)
     whole, frac = divmod(rem, denom)
-    s = '%s%d\'-%d' % (sign, ft, whole)
-    if frac:
-        g = _gcd(frac, denom)
-        s += ' %d/%d' % (frac // g, denom // g)
-    return s + '"'
+    if fractional:
+        inches = _fraction_str(whole, frac, denom)
+    else:
+        inches = ('%.4f' % (rem / float(denom))).rstrip('0').rstrip('.')
+    return '%s%d\'-%s"' % (sign, ft, inches)
+
+
+def fmt_length(feet, fmt):
+    """Length in feet -> CSV text in one of the EXPORT_FORMATS."""
+    if fmt == 'in':
+        return fmt_inches(feet)
+    if fmt == 'in-frac':
+        return fmt_fractional_inches(feet)
+    if fmt == 'ft-in':
+        return fmt_feet_inches(feet, fractional=False)
+    if fmt == 'ft-in-frac':
+        return fmt_feet_inches(feet, fractional=True)
+    raise ValueError('unknown format: %s' % fmt)
+
+
+def _fmt_frac_num(value):
+    """Name formatter: '16.5' (inches) -> '16 1/2'   '12' -> '12'"""
+    return fmt_fractional_inches(float(value) / 12.0)[:-1]
+
+
+def build_type_name(profile, row, fractional=False):
+    """New type name for a normalized row, with decimal or fractional inches."""
+    return profile["name_fn"](row, _fmt_frac_num if fractional else _fmt_num)
+
+
+def uses_fractional_names(profile, units):
+    """True if the CSV length columns are in a fractional format."""
+    return any(units.get(c) in FRACTIONAL_UNITS for c in value_columns(profile))
 
 
 def _gcd(a, b):
@@ -316,7 +382,7 @@ def _gcd(a, b):
 def _split_unit(col):
     """'Width (ft-in)' -> ('Width', 'ft-in'); 'Width' -> ('Width', None)."""
     low = col.lower().replace(' ', '')
-    for unit in ('ft-in', 'ft', 'in'):
+    for unit in ('ft-in-frac', 'in-frac', 'ft-in', 'ft', 'in'):
         if low.endswith('(%s)' % unit):
             return col[:col.rfind('(')].strip(), unit
     return col, None
@@ -324,7 +390,8 @@ def _split_unit(col):
 
 def read_csv_rows(path):
     """(rows, units): rows are dicts keyed by column name without the unit
-    suffix; units is {column: 'in' | 'ft' | 'ft-in'} for the suffixed columns.
+    suffix; units is {column: 'in' | 'in-frac' | 'ft' | 'ft-in' | 'ft-in-frac'}
+    for the suffixed columns.
     The delimiter (',' or ';') is taken from the header line; csv.Sniffer is
     not used because its regexes can crash IronPython on quoted feet-inches."""
     with io.open(path, "r", encoding="utf-8") as f:
@@ -409,8 +476,8 @@ def types_for_profile(doc, profile):
 
 
 def export_profile(doc, profile_name, folder, fmt):
-    """Writes '<profile>.csv' with the existing types. fmt: 'in' or 'ft-in'.
-    Returns (path, rows written, note)."""
+    """Writes '<profile>.csv' with the existing types. fmt: one of
+    EXPORT_FORMATS. Returns (path, rows written, note)."""
     profile = PROFILES[profile_name]
     cols = value_columns(profile)
     types, base = types_for_profile(doc, profile)
@@ -424,10 +491,10 @@ def export_profile(doc, profile_name, folder, fmt):
                 feet = p.AsDouble() if p is not None and p.StorageType == DB.StorageType.Double else None
             else:
                 feet = structural_layer_info(t)[0]
-            vals.append('' if feet is None else (fmt_inches(feet) if fmt == 'in' else fmt_feet_inches(feet)))
-        rows.append([_type_mark(t)] + vals + [get_name(t)])
+            vals.append('' if feet is None else fmt_length(feet, fmt))
+        rows.append([_type_mark(t)] + vals)
     path = os.path.join(folder, '{0}.csv'.format(profile_name))
-    header = ['Mark Type'] + ['{0} ({1})'.format(c, fmt) for c in cols] + ['Current Type Name']
+    header = ['Mark Type'] + ['{0} ({1})'.format(c, fmt) for c in cols]
     lines = [u','.join(header)]
     for r in rows:
         lines.append(u','.join(u'"%s"' % (c or u'').replace(u'"', u'""') for c in r))

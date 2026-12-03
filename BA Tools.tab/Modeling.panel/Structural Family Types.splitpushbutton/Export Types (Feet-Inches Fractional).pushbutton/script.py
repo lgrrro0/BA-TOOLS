@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """Exports the existing structural types (columns, walls, grade beams,
-piers, slabs) to one CSV per profile, with lengths in FEET-INCHES
-(e.g. 1'-6"). Fill in the files (or upload them to Google Sheets) and use
-"Structural Types from CSV" to create the new types."""
-__title__ = "Export Types\n(Feet-Inches)"
+piers, slabs) to one CSV per profile, with lengths in FEET-INCHES with fractional inches
+(e.g. 1'-6 1/2"). Fill in the files (or upload them to Google Sheets) and use
+"Structural Family Types" to create the new types."""
+__title__ = "Export Types\n(Feet-Inches Fractional)"
 __author__ = "Luis Guerrero"
 
 import os
@@ -12,7 +12,7 @@ from pyrevit import revit, forms, script
 
 import structural_types as st
 
-FMT = 'ft-in'
+FMT = 'ft-in-frac'
 
 doc = revit.doc
 output = script.get_output()
@@ -31,7 +31,7 @@ for name in chosen:
     path, n, note = st.export_profile(doc, name, folder, FMT)
     rows.append((name, n, os.path.basename(path), note))
 
-output.print_md('## Export types · %s' % ('decimal inches' if FMT == 'in' else 'feet-inches'))
+output.print_md(u'## Export types · %s' % st.EXPORT_FORMATS[FMT])
 output.print_table(rows, columns=['Profile', 'Types', 'File', 'Note'])
 output.print_md('Folder: `%s`' % folder)
 os.startfile(folder)

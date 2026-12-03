@@ -12,16 +12,22 @@ Example: for the "Round Columns" profile, either of these works:
     "Structural Family Types List - Round Columns.csv"
     "Round Columns.csv"
 
-Length columns can be in inches (plain header "Width" or "Width (in)",
-e.g. 18.5), decimal feet ("Width (ft)") or feet-inches ("Width (ft-in)",
-e.g. 1'-6"). The Export Types buttons in this menu write inches and
-feet-inches files.
+Length columns can be in decimal inches (plain header "Width" or
+"Width (in)", e.g. 18.5), fractional inches ("Width (in-frac)", e.g.
+18 1/2"), decimal feet ("Width (ft)"), feet-inches with decimal inches
+("Width (ft-in)", e.g. 1'-6.5") or feet-inches with fractional inches
+("Width (ft-in-frac)", e.g. 1'-6 1/2"). The Export Types buttons in this
+menu write those four formats.
+
+Type names use fractional inches (C1 - 18 1/2" x 12") when the CSV length
+columns are "in-frac" or "ft-in-frac", and decimal inches (C1 - 18.5" x 12")
+otherwise.
 
 In Google Sheets: one tab per element type; download each tab separately
 as CSV (File -> Download -> Comma-separated values) and save them all
 together in the same folder.
 """
-__title__ = "Structural\nTypes from CSV"
+__title__ = "Structural\nFamily Types"
 __author__ = "Luis Guerrero"
 
 from pyrevit import revit, DB, forms, script
@@ -62,6 +68,7 @@ with revit.Transaction("Create types from CSV"):
         profile = st.PROFILES[profile_name]
         kind = profile["kind"]
         rows, units = st.read_csv_rows(csv_path)
+        fractional = st.uses_fractional_names(profile, units)
         created, skipped, errors = [], [], []
 
         if kind == "family_symbol":
@@ -85,13 +92,13 @@ with revit.Transaction("Create types from CSV"):
                 continue  # blank row
             if (raw.get('Current Type Name') or '').strip() in existing_names:
                 skipped.append(raw['Current Type Name'].strip())
-                continue  # row written by Export Types for a type that already exists
+                continue  # older exports wrote this column for types that already exist
             row, err = st.normalize_row(raw, profile, units)
             if err:
                 errors.append("Row {0}: {1}".format(i, err))
                 continue
             try:
-                new_name = profile["name_fn"](row)
+                new_name = st.build_type_name(profile, row, fractional)
             except Exception as e:
                 errors.append("Row {0}: could not build the name ({1})".format(i, e))
                 continue
