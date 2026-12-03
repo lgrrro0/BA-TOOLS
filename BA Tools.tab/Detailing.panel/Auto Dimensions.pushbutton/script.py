@@ -1,12 +1,16 @@
 # -*- coding: utf-8 -*-
 __title__ = u"Auto\nDimension"
-__doc__ = u"""Auto-dimensioning for walls, pylons, and structural columns.
-v5 - box selection: grids + walls/columns. Dimensions everything within the selection.
+__doc__ = u"""Auto-dimensioning for walls, columns and beams against grids.
+v6 - pick the element types first, then box-select grids + elements.
 
 Usage:
 1. Click the button
-2. Box-select grids and elements (walls, columns)
-3. Press Enter
+2. Choose the element types to dimension (columns, walls, beams...)
+3. Box-select grids and elements: only grids and the chosen types can be
+   selected, everything else is ignored
+4. Press Enter
+
+Dimensions that already exist in the view are not created again.
 
 Scenarios:
 1. Grid inside element -> snap E->G->E (row 1) + overall E->E (row 2)
@@ -91,7 +95,18 @@ MAX_SNAP_DIST_MM = 10000  # max distance to grid for snapping
 ORTHO_TOL = 0.05  # direction-vector component tolerance to treat an element as X/Y-aligned
 FACE_ALIGN_TOL = 0.9  # min |dot(face_normal, direction)| to accept a face as "facing" that direction
 
-DEBUG = True
+DUPLICATE_TOL_MM = 2  # dimensions whose total length differs less than this are considered the same
+
+DEBUG = False  # True: detailed log of every element in the output window
+
+# Element types offered in the start window: label -> (categories, short name).
+# Order here is the order shown in the window.
+ELEMENT_TYPES = [
+    (u"Structural Columns", [BuiltInCategory.OST_StructuralColumns], "Column"),
+    (u"Architectural Columns", [BuiltInCategory.OST_Columns], "Column"),
+    (u"Walls", [BuiltInCategory.OST_Walls], "Wall"),
+    (u"Beams (Structural Framing)", [BuiltInCategory.OST_StructuralFraming], "Framing"),
+]
 
 
 def mm_to_ft(mm):
@@ -158,44 +173,70 @@ def _get_bubble_end(grid, p0, p1):
         return "p0"
 
 
-def collect_elements_from_selection(selected_elements):
-    """Collects walls and columns from selected elements."""
+def _id_int(element_id):
+    """ElementId -> int (Value in Revit 2024+, IntegerValue before)."""
+    try:
+        return int(element_id.Value)
+    except Exception:
+        return int(element_id.IntegerValue)
+
+
+def _category_key(elem):
+    try:
+        return _id_int(elem.Category.Id) if elem.Category else None
+    except Exception:
+        return None
+
+
+def _is_nested(elem):
+    return isinstance(elem, FamilyInstance) and elem.SuperComponent is not None
+
+
+def chosen_category_map(chosen_labels):
+    """{category id (int): short name} for the element types picked in the start window."""
+    out = {}
+    for label, cats, short in ELEMENT_TYPES:
+        if label in chosen_labels:
+            for bic in cats:
+                out[_id_int(ElementId(bic))] = short
+    return out
+
+
+class GridAndCategoryFilter(ISelectionFilter):
+    """Only lets the user pick grids and elements of the chosen categories."""
+
+    def __init__(self, category_map):
+        self.category_map = category_map
+
+    def AllowElement(self, elem):
+        if isinstance(elem, Grid):
+            return True
+        return _category_key(elem) in self.category_map and not _is_nested(elem)
+
+    def AllowReference(self, reference, position):
+        return False
+
+
+def collect_elements_from_selection(selected_elements, category_map):
+    """Collects the elements of the chosen categories from the selection;
+    anything else is ignored."""
     elements = []
     seen_ids = set()
-    wall_cat_id = ElementId(BuiltInCategory.OST_Walls)
-    str_col_cat_id = ElementId(BuiltInCategory.OST_StructuralColumns)
-    col_cat_id = ElementId(BuiltInCategory.OST_Columns)
-    framing_cat_id = ElementId(BuiltInCategory.OST_StructuralFraming)
 
     for e in selected_elements:
         if isinstance(e, Grid):
             continue
-        eid = e.Id.Value
+        eid = _id_int(e.Id)
         if eid in seen_ids:
             continue
         seen_ids.add(eid)
 
-        try:
-            cat_id = e.Category.Id if e.Category else None
-        except Exception:
+        short = category_map.get(_category_key(e))
+        if short is None or _is_nested(e):
             continue
-
-        if cat_id == wall_cat_id:
-            info = _bbox(e, "Wall")
-            if info:
-                elements.append(info)
-        elif cat_id == str_col_cat_id or cat_id == col_cat_id:
-            if isinstance(e, FamilyInstance) and e.SuperComponent is not None:
-                continue
-            info = _bbox(e, "Column")
-            if info:
-                elements.append(info)
-        elif cat_id == framing_cat_id:
-            if isinstance(e, FamilyInstance) and e.SuperComponent is not None:
-                continue
-            info = _bbox(e, "Framing")
-            if info:
-                elements.append(info)
+        info = _bbox(e, short)
+        if info:
+            elements.append(info)
     return elements
 
 
@@ -550,9 +591,70 @@ def get_grid_ref(grid):
 #  DIMENSION CREATION
 # -----------------------------------------
 
+# Signatures of the dimensions in the view, to avoid creating the same one twice.
+# key: (referenced element ids, number of references, line direction) -> [total lengths in ft]
+_existing_dims = None
+skipped_duplicates = []
+
+
+def _dim_key(element_ids, n_refs, direction):
+    dx, dy = abs(direction.X), abs(direction.Y)
+    return (frozenset(element_ids), n_refs, round(dx, 2), round(dy, 2))
+
+
+def _load_existing_dims():
+    global _existing_dims
+    _existing_dims = {}
+    try:
+        dims_on_view = FilteredElementCollector(doc, view.Id).OfClass(Dimension).ToElements()
+    except Exception:
+        return
+    for dim in dims_on_view:
+        try:
+            refs = dim.References
+            crv = dim.Curve
+            if refs is None or refs.Size < 2 or not isinstance(crv, Line):
+                continue
+            if dim.NumberOfSegments > 1:
+                total = sum(seg.Value or 0.0 for seg in dim.Segments)
+            else:
+                total = dim.Value or 0.0
+            key = _dim_key([_id_int(r.ElementId) for r in refs], refs.Size, crv.Direction)
+            _existing_dims.setdefault(key, []).append(total)
+        except Exception:
+            continue
+
+
+def _is_duplicate(refs, ln):
+    """True if the view already has a dimension with the same references
+    (same elements, same count, same direction) and the same total length.
+    The new one is registered, so X/Y passes in this run don't repeat it either."""
+    if _existing_dims is None:
+        _load_existing_dims()
+    try:
+        key = _dim_key([_id_int(r.ElementId) for r in refs], len(refs), ln.Direction)
+    except Exception:
+        return False
+    total = ln.Length
+    tol = mm_to_ft(DUPLICATE_TOL_MM)
+    lengths = _existing_dims.setdefault(key, [])
+    if any(abs(total - t) < tol for t in lengths):
+        return True
+    lengths.append(total)
+    return False
+
+
 def make_dim(refs, p0, p1, label=""):
     if len(refs) < 2:
         return None
+    try:
+        if _is_duplicate(refs, Line.CreateBound(p0, p1)):
+            skipped_duplicates.append(label)
+            if DEBUG:
+                output.print_md(u"   ⏭ [{}] already dimensioned, skipped".format(label))
+            return None
+    except Exception:
+        pass
     ra = ReferenceArray()
     for r in refs:
         ra.Append(r)
@@ -1018,59 +1120,64 @@ def _register_zone(axis, coord_lo, coord_hi, perp_pos, occupied, grid_coord=None
 #  GRID CHAINS
 # -----------------------------------------
 
-def _grid_chain_exists(grids_sorted, measure_axis):
-    """Checks if a dimension chain between the given grids already exists.
+def _dim_perp(dim, measure_axis):
+    """Position of a dimension line across the grids (Y for axis x, X for axis y)."""
+    try:
+        crv = dim.Curve
+        o = crv.Origin
+        return o.Y if measure_axis == "x" else o.X
+    except Exception:
+        return None
 
-    Searches all Dimensions on the view and checks if they
-    reference the same grids (by ElementId).
+
+def _find_grid_chain(grids_sorted, measure_axis):
+    """Returns an existing dimension that references EXACTLY the given grids
+    (no more, no less), or None.
+
+    Exact match on purpose: the pairwise chain A-B-C-D also contains A and D,
+    so a subset test would mistake it for the overall A-D and skip the overall.
     """
-    grid_ids = set()
-    for g in grids_sorted:
-        grid_ids.add(g["element"].Id.Value)
-
+    grid_ids = set(_id_int(g["element"].Id) for g in grids_sorted)
     if len(grid_ids) < 2:
-        return False
+        return None
 
     try:
         dims_on_view = FilteredElementCollector(doc, view.Id).OfClass(Dimension).ToElements()
     except Exception:
-        return False
+        return None
 
     for dim in dims_on_view:
         try:
             refs = dim.References
             if refs is None or refs.Size < 2:
                 continue
-
-            dim_ref_ids = set()
-            for ref in refs:
-                eid = ref.ElementId.Value
-                dim_ref_ids.add(eid)
-
-            # If all our grids are in this dimension's references — chain already exists
-            if grid_ids.issubset(dim_ref_ids):
+            dim_ref_ids = set(_id_int(ref.ElementId) for ref in refs)
+            if dim_ref_ids == grid_ids:
                 if DEBUG:
-                    output.print_md(u"   ⏭ Grid chain already exists (dim id={})".format(
-                        dim.Id.Value))
-                return True
+                    output.print_md(u"   ⏭ Grid chain already exists (dim id={})".format(_id_int(dim.Id)))
+                return dim
         except Exception:
             continue
+    return None
 
-    return False
 
-
-def make_grid_chain(grids_sorted, measure_axis, offset_mm):
+def make_grid_chain(grids_sorted, measure_axis, offset_mm, base_perp=None):
     """Creates a dimension chain between grids.
 
-    Placement: offset from the grid ends where bubbles (circles) are.
-    Direction — outward from the bubble.
+    Placement: offset_mm inward from the grid bubbles, beyond any existing
+    grid dimensions. With base_perp, the line goes offset_mm inward from
+    base_perp instead (used to put the overall a fixed gap past the chain).
+
+    Returns (created 0/1, position of the chain line or None): the position of
+    the new chain, or of the existing one if it was already dimensioned.
     """
     if len(grids_sorted) < 2:
-        return 0
+        return 0, None
 
     # Check if such a chain already exists
-    if _grid_chain_exists(grids_sorted, measure_axis):
-        return 0
+    existing = _find_grid_chain(grids_sorted, measure_axis)
+    if existing is not None:
+        return 0, _dim_perp(existing, measure_axis)
 
     refs = []
     for g in grids_sorted:
@@ -1078,24 +1185,28 @@ def make_grid_chain(grids_sorted, measure_axis, offset_mm):
         if r:
             refs.append(r)
     if len(refs) < 2:
-        return 0
+        return 0, None
 
     # Determine bubble position and shift direction
     bubble_coord, bubble_side = _get_bubble_baseline(grids_sorted, measure_axis)
 
-    # Check existing dimensions to avoid overlap
-    existing_offset_ft = _find_existing_grid_dim_offset(grids_sorted, measure_axis, bubble_side)
-
     off = mm_to_ft(offset_mm)
 
-    if bubble_side > 0:
-        # Dimensions above/right of bubble → offset up/right
-        base = max(bubble_coord, existing_offset_ft) if existing_offset_ft is not None else bubble_coord
-        perp = base + off
+    if base_perp is not None:
+        existing_offset_ft = None
+        base = base_perp
+        perp = base + off if bubble_side > 0 else base - off
     else:
-        # Dimensions below/left of bubble → offset down/left
-        base = min(bubble_coord, existing_offset_ft) if existing_offset_ft is not None else bubble_coord
-        perp = base - off
+        # Check existing dimensions to avoid overlap
+        existing_offset_ft = _find_existing_grid_dim_offset(grids_sorted, measure_axis, bubble_side)
+        if bubble_side > 0:
+            # Dimensions above/right of bubble → offset up/right
+            base = max(bubble_coord, existing_offset_ft) if existing_offset_ft is not None else bubble_coord
+            perp = base + off
+        else:
+            # Dimensions below/left of bubble → offset down/left
+            base = min(bubble_coord, existing_offset_ft) if existing_offset_ft is not None else bubble_coord
+            perp = base - off
 
     if measure_axis == "x":
         p0 = XYZ(grids_sorted[0]["coord_ft"], perp, 0)
@@ -1114,11 +1225,25 @@ def make_grid_chain(grids_sorted, measure_axis, offset_mm):
         ra.Append(r)
     try:
         dim = doc.Create.NewDimension(view, Line.CreateBound(p0, p1), ra)
-        return 1 if dim else 0
+        return (1, perp) if dim else (0, None)
     except Exception as e:
         if DEBUG:
             output.print_md(u"⚠ chain: {}".format(str(e)))
-        return 0
+        return 0, None
+
+
+def make_grid_chains(grids_sorted, measure_axis):
+    """Pairwise chain through every grid plus, with 3+ grids, the overall
+    (first to last grid) OFFSET_CHAIN_GAP_MM further inward than the chain."""
+    n, chain_perp = make_grid_chain(grids_sorted, measure_axis, OFFSET_CHAIN_1_MM)
+    if len(grids_sorted) > 2:
+        overall = [grids_sorted[0], grids_sorted[-1]]
+        if chain_perp is not None:
+            m, _ = make_grid_chain(overall, measure_axis, OFFSET_CHAIN_GAP_MM, base_perp=chain_perp)
+        else:
+            m, _ = make_grid_chain(overall, measure_axis, OFFSET_CHAIN_1_MM + OFFSET_CHAIN_GAP_MM)
+        n += m
+    return n
 
 
 def _get_bubble_baseline(grids_sorted, measure_axis):
@@ -1223,11 +1348,35 @@ def main():
         forms.alert(u"Please open a plan view.", title=__title__)
         return
 
-    # --- Box selection ---
+    # --- Element types to dimension (remembers the last choice) ---
+    labels = [label for label, _, _ in ELEMENT_TYPES]
+    config = script.get_config()
+    try:
+        last = [l for l in config.get_option("element_types", labels) if l in labels] or labels
+    except Exception:
+        last = labels
+    chosen = forms.SelectFromList.show(
+        [forms.TemplateListItem(l, checked=(l in last)) for l in labels],
+        title=u"Element types to dimension",
+        multiselect=True,
+        button_name=u"Select elements",
+        width=420, height=330,
+    )
+    if not chosen:
+        return
+    try:
+        config.element_types = list(chosen)
+        script.save_config()
+    except Exception:
+        pass  # remembering the choice is optional
+    category_map = chosen_category_map(chosen)
+
+    # --- Box selection: only grids and the chosen types can be picked ---
     try:
         sel_refs = uidoc.Selection.PickObjects(
             ObjectType.Element,
-            u"Box-select grids, walls, and columns, then press Enter"
+            GridAndCategoryFilter(category_map),
+            u"Box-select grids and {}, then press Enter".format(u", ".join(chosen).lower())
         )
     except Exception:
         # User pressed Esc
@@ -1240,7 +1389,7 @@ def main():
     selected_elements = [doc.GetElement(r.ElementId) for r in sel_refs]
 
     all_grids = collect_grids_from_selection(selected_elements)
-    all_elems = collect_elements_from_selection(selected_elements)
+    all_elems = collect_elements_from_selection(selected_elements, category_map)
 
     h_grids = sorted([g for g in all_grids if g["orientation"] == "horizontal"],
                      key=lambda g: g["coord_ft"])
@@ -1250,23 +1399,24 @@ def main():
     if DEBUG:
         n_walls = sum(1 for e in all_elems if e["category"] == "Wall")
         n_cols = sum(1 for e in all_elems if e["category"] == "Column")
+        n_beams = sum(1 for e in all_elems if e["category"] == "Framing")
         output.print_md(u"## Data (from selection)")
         output.print_md(u"- H grids: **{}** ({})".format(
             len(h_grids), u", ".join(g["name"] for g in h_grids)))
         output.print_md(u"- V grids: **{}** ({})".format(
             len(v_grids), u", ".join(g["name"] for g in v_grids)))
-        output.print_md(u"- Elements: **{}** (walls: {}, columns: {})".format(
-            len(all_elems), n_walls, n_cols))
+        output.print_md(u"- Elements: **{}** (walls: {}, columns: {}, beams: {})".format(
+            len(all_elems), n_walls, n_cols, n_beams))
 
     if not all_elems:
-        forms.alert(u"No walls or columns in the selection.", title=__title__)
+        forms.alert(u"No {} in the selection.".format(u", ".join(chosen).lower()), title=__title__)
         return
 
     if not all_grids:
         forms.alert(u"No grids in the selection. Please select at least one grid.", title=__title__)
         return
 
-    tg = TransactionGroup(doc, u"Auto Dims SC v5")
+    tg = TransactionGroup(doc, u"Auto Dimension")
     tg.Start()
     total = 0
     failure_handler = DimFailureSwallower()
@@ -1282,21 +1432,9 @@ def main():
         t1.Start()
         n_chains = 0
         if len(v_grids) >= 2:
-            # Pairwise chain of V-grids
-            n_chains += make_grid_chain(v_grids, "x", OFFSET_CHAIN_1_MM)
-            # Overall (extreme grids) — further from bubble
-            if len(v_grids) > 2:
-                n_chains += make_grid_chain(
-                    [v_grids[0], v_grids[-1]], "x",
-                    OFFSET_CHAIN_1_MM + OFFSET_CHAIN_GAP_MM)
+            n_chains += make_grid_chains(v_grids, "x")
         if len(h_grids) >= 2:
-            # Pairwise chain of H-grids
-            n_chains += make_grid_chain(h_grids, "y", OFFSET_CHAIN_1_MM)
-            # Overall (extreme grids) — further from bubble
-            if len(h_grids) > 2:
-                n_chains += make_grid_chain(
-                    [h_grids[0], h_grids[-1]], "y",
-                    OFFSET_CHAIN_1_MM + OFFSET_CHAIN_GAP_MM)
+            n_chains += make_grid_chains(h_grids, "y")
         t1.Commit()
         total += n_chains
         if DEBUG:
@@ -1359,10 +1497,6 @@ def main():
                 n_x, n_y, n_diag))
             if occupied_zones:
                 output.print_md(u"📦 Reserved zones: **{}**".format(len(occupied_zones)))
-            if failure_handler.had_errors:
-                output.print_md(u"⚠ Revit errors (auto-resolved): **{}**".format(len(failure_handler.had_errors)))
-                for err_msg in failure_handler.had_errors:
-                    output.print_md(u"   - {}".format(err_msg))
 
         tg.Assimilate()
 
@@ -1373,6 +1507,14 @@ def main():
 
     output.print_md(u"---")
     output.print_md(u"## Result: **{}** dimensions created".format(total))
+    output.print_md(u"- Grid chains: {} · element dimensions: {}".format(n_chains, n_x + n_y + n_diag))
+    if skipped_duplicates:
+        output.print_md(u"- Skipped (already dimensioned in the view): {}".format(len(skipped_duplicates)))
+    if failure_handler.had_errors:
+        output.print_md(u"- Revit errors, those dimensions were removed: **{}**".format(
+            len(failure_handler.had_errors)))
+        for err_msg in failure_handler.had_errors:
+            output.print_md(u"   - {}".format(err_msg))
 
 
 if __name__ == "__main__":
