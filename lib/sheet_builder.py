@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
-"""Batch sheets: one new plan view per (level x scope box), each with a view
-template and placed on its own new sheet. Shared helpers for the Create
-Sheets button.
+"""Revit helpers for the Create Sheets button: new plan views (scope box +
+view template), new sheets, and placing plans, schedules and legends on a
+sheet. The list rows themselves live in sheet_list.py.
 
+The "Add levels x scope boxes" button fills rows from patterns (plan_items).
 Names and numbers come from patterns (Python format syntax) with these tokens:
 
     {level}  level name                    LEVEL 2
@@ -166,17 +167,40 @@ def existing_sheet_numbers(doc):
     return set(s.SheetNumber for s in DB.FilteredElementCollector(doc).OfClass(DB.ViewSheet))
 
 
-def _title_block_center(doc, sheet):
-    """Center of the title block placed on the sheet (sheet coordinates)."""
+def legends(doc):
+    DB = _db()
+    return sorted((v for v in DB.FilteredElementCollector(doc).OfClass(DB.View)
+                   if v.ViewType == DB.ViewType.Legend and not v.IsTemplate), key=lambda v: v.Name)
+
+
+def default_view_type_id(doc, view_family):
+    """The project's default view type for Structural / Floor plans, or the first one."""
+    DB = _db()
+    group = {DB.ViewFamily.StructuralPlan: DB.ElementTypeGroup.ViewTypeStructuralPlan,
+             DB.ViewFamily.FloorPlan: DB.ElementTypeGroup.ViewTypeFloorPlan}.get(view_family)
+    if group is not None:
+        tid = doc.GetDefaultElementTypeId(group)
+        if tid is not None and tid != DB.ElementId.InvalidElementId:
+            return tid
+    types = view_family_types(doc, view_family)
+    return types[0].Id if types else None
+
+
+def _title_block_box(doc, sheet):
+    """(min x, min y, max x, max y) of the title block on the sheet, or of the sheet outline."""
     DB = _db()
     tbs = list(DB.FilteredElementCollector(doc, sheet.Id)
                .OfCategory(DB.BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType())
     if tbs:
         bb = tbs[0].get_BoundingBox(sheet)
         if bb is not None:
-            return (bb.Min + bb.Max) * 0.5
-    outline = sheet.Outline
-    return DB.XYZ((outline.Min.U + outline.Max.U) / 2.0, (outline.Min.V + outline.Max.V) / 2.0, 0)
+            return bb.Min.X, bb.Min.Y, bb.Max.X, bb.Max.Y
+    o = sheet.Outline
+    return o.Min.U, o.Min.V, o.Max.U, o.Max.V
+
+
+SHEET_MARGIN = 0.75 / 12.0   # ft on paper: 3/4" from the title block edge
+SHEET_GAP = 0.25 / 12.0      # ft on paper: between stacked schedules/legends
 
 
 def create_view(doc, view_type_id, level, view_name, scope_box=None, template=None):
@@ -201,14 +225,45 @@ def create_view(doc, view_type_id, level, view_name, scope_box=None, template=No
     return view, warning
 
 
-def create_sheet_with_view(doc, title_block_id, number, name, view):
-    """New sheet with the view placed at the center of the title block."""
+def create_sheet(doc, title_block_id, number, name):
     DB = _db()
     sheet = DB.ViewSheet.Create(doc, title_block_id)
     sheet.SheetNumber = number
     sheet.Name = name
-    doc.Regenerate()   # the title block needs a bounding box before placing the view
-    if not DB.Viewport.CanAddViewToSheet(doc, sheet.Id, view.Id):
-        raise Exception(u'the view cannot be placed on the sheet')
-    DB.Viewport.Create(doc, sheet.Id, view.Id, _title_block_center(doc, sheet))
     return sheet
+
+
+def place_on_sheet(doc, sheet, plans, side_views):
+    """Places the views on the sheet (a starting layout, meant to be adjusted):
+    schedules and legends (side_views) stacked from the top-left corner of the
+    title block downward; plans side by side, centered in the space to their
+    right (or in the whole title block when there are no side views).
+    Raises if Revit refuses a view (e.g. a plan already on another sheet)."""
+    DB = _db()
+    doc.Regenerate()   # the title block needs a bounding box
+    x0, y0, x1, y1 = _title_block_box(doc, sheet)
+    left, top = x0 + SHEET_MARGIN, y1 - SHEET_MARGIN
+    column_width = 0.0
+    for v in side_views:
+        if isinstance(v, DB.ViewSchedule):
+            el = DB.ScheduleSheetInstance.Create(doc, sheet.Id, v.Id, DB.XYZ(left, top, 0))
+        else:
+            if not DB.Viewport.CanAddViewToSheet(doc, sheet.Id, v.Id):
+                raise Exception(u"'%s' cannot be placed on this sheet" % v.Name)
+            el = DB.Viewport.Create(doc, sheet.Id, v.Id, DB.XYZ(left, top, 0))
+        doc.Regenerate()
+        bb = el.get_BoundingBox(sheet)
+        if bb is None:
+            continue
+        DB.ElementTransformUtils.MoveElement(doc, el.Id, DB.XYZ(left - bb.Min.X, top - bb.Max.Y, 0))
+        top -= (bb.Max.Y - bb.Min.Y) + SHEET_GAP
+        column_width = max(column_width, bb.Max.X - bb.Min.X)
+    if not plans:
+        return
+    start = left + column_width + SHEET_MARGIN if column_width else x0
+    slot = (x1 - start) / float(len(plans))
+    cy = (y0 + y1) / 2.0
+    for i, v in enumerate(plans):
+        if not DB.Viewport.CanAddViewToSheet(doc, sheet.Id, v.Id):
+            raise Exception(u"'%s' cannot be placed on this sheet" % v.Name)
+        DB.Viewport.Create(doc, sheet.Id, v.Id, DB.XYZ(start + slot * (i + 0.5), cy, 0))
