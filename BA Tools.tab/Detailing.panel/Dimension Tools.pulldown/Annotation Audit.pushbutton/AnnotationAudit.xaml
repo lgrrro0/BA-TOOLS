@@ -1,0 +1,23 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Annotation Audit" Width="520" SizeToContent="Height"
+        WindowStartupLocation="CenterScreen" ShowInTaskbar="False" ResizeMode="NoResize">
+    <StackPanel Margin="12">
+        <TextBlock x:Name="view_tb" TextWrapping="Wrap" Margin="0,0,0,10"/>
+        <TextBlock Text="Checks" FontWeight="Bold" Margin="0,0,0,6"/>
+        <CheckBox x:Name="ann_cb" Content="Annotation over annotation" IsChecked="True" Margin="4,2,0,2"/>
+        <CheckBox x:Name="model_cb" Content="Annotation over model (exports an image of each view, slower)"
+                  IsChecked="True" Margin="4,2,0,2"/>
+        <CheckBox x:Name="red_cb" Content="Paint the problems red in the view" IsChecked="False" Margin="4,2,0,10"/>
+        <TextBlock x:Name="info_tb" TextWrapping="Wrap" Foreground="Gray" Margin="0,0,0,12"
+                   Text="Red is an override on each element: clear it with the button below before saving the model."/>
+        <DockPanel>
+            <Button DockPanel.Dock="Left" Content="Clear red" Width="90" Height="28" Click="clear_click"/>
+            <Button DockPanel.Dock="Right" Content="Cancel" Width="80" Height="28" Margin="6,0,0,0"
+                    Click="cancel_click"/>
+            <Button DockPanel.Dock="Right" Content="Run" Width="120" Height="28" FontWeight="Bold"
+                    Click="ok_click"/>
+            <Border/>
+        </DockPanel>
+    </StackPanel>
+</Window>

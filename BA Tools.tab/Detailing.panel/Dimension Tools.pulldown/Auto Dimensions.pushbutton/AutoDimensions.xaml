@@ -1,0 +1,34 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Auto Dimensions" Width="640" SizeToContent="Height"
+        WindowStartupLocation="CenterScreen" ShowInTaskbar="False" ResizeMode="NoResize">
+    <StackPanel Margin="12">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <GroupBox Grid.Column="0" Header="Dimension" Margin="0,0,6,0" Padding="6">
+                <StackPanel x:Name="dim_sp"/>
+            </GroupBox>
+            <GroupBox Grid.Column="1" Header="Tag" Margin="3,0,3,0" Padding="6">
+                <StackPanel x:Name="tag_sp"/>
+            </GroupBox>
+            <GroupBox Grid.Column="2" Header="Annotate" Margin="6,0,0,0" Padding="6">
+                <StackPanel x:Name="ann_sp"/>
+            </GroupBox>
+        </Grid>
+        <TextBlock x:Name="info_tb" TextWrapping="Wrap" Foreground="Gray" Margin="0,10,0,12"/>
+        <DockPanel>
+            <Button DockPanel.Dock="Left" Content="Settings..." Width="90" Height="28" Click="settings_click"/>
+            <Button DockPanel.Dock="Left" Content="Tag types..." Width="90" Height="28" Margin="6,0,0,0"
+                    Click="tag_types_click"/>
+            <Button DockPanel.Dock="Right" Content="Cancel" Width="80" Height="28" Margin="6,0,0,0"
+                    Click="cancel_click"/>
+            <Button DockPanel.Dock="Right" Content="Run" Width="120" Height="28"
+                    FontWeight="Bold" Click="ok_click"/>
+            <Border/>
+        </DockPanel>
+    </StackPanel>
+</Window>
