@@ -11,6 +11,11 @@
     "Offset", "Middle Elevation", "Slope",
     "System Type", "System Classification", "System Name", "Comments"
   ],
+  "compare_params_ifc": [
+    "IfcName", "IfcDescription", "IfcMaterial",
+    "Part Properties.Name", "Part Properties.Profile", "Part Properties.Material",
+    "Part Properties.Length", "Part Properties.Width", "Part Properties.Height"
+  ],
   "exclusions": {
     "A_TP-GRAVITY-PLUMBING": {
       "categories": ["Center Line"],

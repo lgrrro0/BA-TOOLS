@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""Compares two versions of a linked model and reports the new, modified and
+"""Compares two versions of a linked model (Revit, or IFC such as Tekla: matched
+by IfcGUID) and reports the new, modified and
 deleted elements in contact with the concrete in the whole model, inside the
 section box of a 3D view, or inside a scope box. Generates an HTML report with a 3D viewer,
 including grids and levels for reference.
@@ -109,7 +110,7 @@ new_title = forms.SelectFromList.show(sorted(t for t in open_docs if t != old_ti
 if not new_title:
     script.exit()
 
-base = re.sub(r'\.rvt$', '', link_title, flags=re.I)
+base = re.sub(r'(\.ifc)?(\.rvt)?$', '', link_title, flags=re.I)
 if base not in old_title or base not in new_title:
     if not forms.alert('The selected versions do not look like versions of the linked model "%s".\n\n'
                        'Previous: %s\nNew: %s\n\nContinue anyway?' % (base, old_title, new_title),
@@ -162,7 +163,8 @@ except Exception as ex:
 secs = (datetime.datetime.now() - t0).total_seconds()
 
 output.print_md('## Comparison · %s' % sb_name)
-output.print_md('**%s** → **%s** · tolerance %s mm · %.0f s' % (s['old'], s['new'], s['tolerance_mm'], secs))
+output.print_md('**%s** → **%s** · tolerance %s mm · matched by %s · %.0f s'
+                % (s['old'], s['new'], s['tolerance_mm'], s.get('match_by', 'ElementId'), secs))
 output.print_md('| New | Modified | Deleted | Concrete in zone | Near concrete (prev./new) | Changed near concrete |\n'
                 '|---|---|---|---|---|---|\n| %d | %d | %d | %d | %d / %d | %d |'
                 % (s['created'], s['modified'], s['deleted'], s['concrete_elements'],

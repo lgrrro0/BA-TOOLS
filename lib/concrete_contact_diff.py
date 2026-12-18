@@ -516,10 +516,48 @@ def link_label(link):
     return ld.Title if ld is not None else link.Name.split(' : ')[0]
 
 
-def diff_snapshots(s_old, s_new, param_names):
-    """(changes, move_mm) between two snapshots of the same element."""
+def ifc_guid(e):
+    """IfcGUID of an element imported/linked from IFC (e.g. Tekla), or None."""
+    try:
+        p = e.get_Parameter(DB.BuiltInParameter.IFC_GUID)
+    except Exception:
+        p = None
+    if p is None:
+        p = e.LookupParameter('IfcGUID')
+    v = p.AsString() if p is not None and p.HasValue else None
+    return v.strip() if v and v.strip() else None
+
+
+def is_ifc_doc(d):
+    """True when d comes from an IFC file (Revit's '<name>.ifc.RVT' cache or an opened .ifc)."""
+    try:
+        if re.search(r'\.ifc(\.rvt)?$', d.PathName or d.Title or '', re.I):
+            return True
+    except Exception:
+        pass
+    return re.search(r'\.ifc', d.Title or '', re.I) is not None
+
+
+def guid_index(d):
+    """{IfcGUID: element} of every element of d that has one."""
+    out = {}
+    for e in DB.FilteredElementCollector(d).WhereElementIsNotElementType():
+        g = ifc_guid(e)
+        if g:
+            out[g] = e
+    return out
+
+
+def diff_snapshots(s_old, s_new, param_names, by_name=False):
+    """(changes, move_mm) between two snapshots of the same element.
+    by_name: compare the type by family/type name instead of ElementId (IFC versions
+    are separate files, so the type ids differ even when the type is the same)."""
     ch, move = [], 0.0
-    if s_old['type_id'] != s_new['type_id']:
+    if by_name:
+        type_changed = (s_old['family'], s_old['type']) != (s_new['family'], s_new['type'])
+    else:
+        type_changed = s_old['type_id'] != s_new['type_id']
+    if type_changed:
         ch.append('Type: %s -> %s' % (s_old['type'], s_new['type']))
     if s_old['bbox'] and s_new['bbox']:
         mv = max(abs(a - b) for a, b in zip(s_old['bbox'], s_new['bbox'])) * 304.8
@@ -576,29 +614,61 @@ def run(host, zone, old, new, link, rules_path, out_dir, template_path=None, tol
     near_old = near_concrete(old, concrete, host_to_link, sb_link_outline, rules, tol)
     near_new = near_concrete(new, concrete, host_to_link, sb_link_outline, rules, tol)
 
-    # 2) what changed between versions, among those elements
-    params = cfg['compare_params']
+    # 2) what changed between versions, among those elements.
+    # Revit versions keep their ElementIds, so elements are matched by id. IFC versions
+    # (e.g. Tekla) are separate imports with new ElementIds each time, so they are matched
+    # by IfcGUID, which Tekla keeps stable between exports.
+    ifc_mode = is_ifc_doc(old) or is_ifc_doc(new)
+    params = list(cfg['compare_params'])
+    if ifc_mode:
+        params += [p for p in cfg.get('compare_params_ifc', []) if p not in params]
+        _report(progress, 'Indexing IFC GUIDs...')
+        idx_old, idx_new = guid_index(old), guid_index(new)
+
+        def by_key(near):
+            out = {}
+            for i, e in near.items():
+                out[ifc_guid(e) or 'id:%d' % i] = e
+            return out
+        near_old_k, near_new_k = by_key(near_old), by_key(near_new)
+
+        def counterpart(idx, d, k):
+            if k.startswith('id:'):
+                return None
+            return idx.get(k)
+    else:
+        near_old_k, near_new_k = near_old, near_new
+
+        def counterpart(idx, d, k):
+            return d.GetElement(DB.ElementId(Int64(k)))
+        idx_old = idx_new = None
+
     snaps = {}
     changed_old, changed_new = {}, {}
-    keys = sorted(set(near_old) | set(near_new))
+    old_key, new_key = {}, {}   # ElementId in each version -> match key
+    keys = sorted(set(near_old_k) | set(near_new_k))
     for i, k in enumerate(keys):
         if i % 500 == 0:
             _report(progress, 'Comparing versions...', i, len(keys))
-        e_old = near_old.get(k) or old.GetElement(DB.ElementId(Int64(k)))
-        e_new = near_new.get(k) or new.GetElement(DB.ElementId(Int64(k)))
+        e_old = near_old_k.get(k) or counterpart(idx_old, old, k)
+        e_new = near_new_k.get(k) or counterpart(idx_new, new, k)
         s_old = snapshot(old, e_old, params) if e_old is not None else None
         s_new = snapshot(new, e_new, params) if e_new is not None else None
-        if s_old is not None and s_new is not None and not diff_snapshots(s_old, s_new, params)[0]:
+        if s_old is not None and s_new is not None and not diff_snapshots(s_old, s_new, params, ifc_mode)[0]:
             continue
         snaps[k] = (e_old, e_new, s_old, s_new)
         if e_old is not None:
-            changed_old[k] = e_old
+            changed_old[eid(e_old.Id)] = e_old
+            old_key[eid(e_old.Id)] = k
         if e_new is not None:
-            changed_new[k] = e_new
+            changed_new[eid(e_new.Id)] = e_new
+            new_key[eid(e_new.Id)] = k
 
     # 3) contact test only for the changed elements
     h_old = contacts_for(old, concrete, host_to_link, changed_old, tol, progress, 'Testing contact (previous)...')
     h_new = contacts_for(new, concrete, host_to_link, changed_new, tol, progress, 'Testing contact (new)...')
+    h_old = dict((old_key[i], v) for i, v in h_old.items())
+    h_new = dict((new_key[i], v) for i, v in h_new.items())
 
     rows = []
     for k in sorted(set(h_old) | set(h_new)):
@@ -606,7 +676,12 @@ def run(host, zone, old, new, link, rules_path, out_dir, template_path=None, tol
         ho, hn = h_old.get(k), h_new.get(k)
         touching = sorted((ho['concrete'] if ho else set()) | (hn['concrete'] if hn else set()))
         base = s_new or s_old
-        row = {'id': k, 'category': base['category'], 'family': base['family'], 'type': base['type'],
+        # Row id = ElementId in the new version. In IFC mode a deleted element only exists
+        # in the old file, whose ids can repeat ids of the new file: negate it to keep ids unique.
+        rid = eid(e_new.Id) if e_new is not None else (-eid(e_old.Id) if ifc_mode else eid(e_old.Id))
+        row = {'id': rid, 'category': base['category'], 'family': base['family'],
+               'type': base['type'],
+               'guid': (k if ifc_mode and not k.startswith('id:') else ''),
                'concrete_ids': touching,
                'concrete': [conc_info.get(c, str(c)) for c in touching],
                'contact_old': ho is not None, 'contact_new': hn is not None,
@@ -618,11 +693,12 @@ def run(host, zone, old, new, link, rules_path, out_dir, template_path=None, tol
             row['status'] = 'Deleted'
         else:
             row['status'] = 'Modified'
-            row['changes'], row['move_mm'] = diff_snapshots(s_old, s_new, params)
+            row['changes'], row['move_mm'] = diff_snapshots(s_old, s_new, params, ifc_mode)
             if row['contact_old'] != row['contact_new']:
                 row['changes'].insert(0, 'Now in contact' if row['contact_new'] else 'No longer touches concrete')
         row['contact'] = 'Penetrates' if row['penetrates'] else 'Touches'
         row['_old'], row['_new'] = e_old, e_new
+        row['_key'] = k
         rows.append(row)
     rows.sort(key=lambda r: (STATUS_ORDER.get(r['status'], 9), r['family'], r['id']))
 
@@ -630,6 +706,7 @@ def run(host, zone, old, new, link, rules_path, out_dir, template_path=None, tol
         'scope_box': sb_name, 'old': old.Title, 'new': new.Title, 'host': host.Title,
         'link': link_key, 'date': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'),
         'tolerance_mm': cfg['tolerance_mm'], 'concrete_elements': len(concrete),
+        'match_by': 'IfcGUID' if ifc_mode else 'ElementId',
         'near_old': len(near_old), 'near_new': len(near_new), 'changed_checked': len(snaps),
         'created': sum(1 for r in rows if r['status'] == 'New'),
         'modified': sum(1 for r in rows if r['status'] == 'Modified'),
@@ -648,8 +725,11 @@ def run(host, zone, old, new, link, rules_path, out_dir, template_path=None, tol
 
     ident = DB.Transform.Identity
     out_rows = []
+    changed_elems = []
     for r in rows:
         e_old, e_new = r.pop('_old'), r.pop('_new')
+        r.pop('_key', None)
+        changed_elems.extend(e for e in (e_old, e_new) if e is not None)
         r['mesh_new'] = add(mesh_data(e_new, link_to_host, origin)) if e_new is not None else -1
         r['mesh_old'] = add(mesh_data(e_old, link_to_host, origin)) if (e_old is not None and r['status'] != 'New') else -1
         out_rows.append(r)
@@ -659,14 +739,11 @@ def run(host, zone, old, new, link, rules_path, out_dir, template_path=None, tol
     touched = set(c for r in rows for c in r['concrete_ids'])
     boxes = []
     pad = context_m / 0.3048
-    for r in rows:
-        for e in (snaps[r['id']][0], snaps[r['id']][1]):
-            if e is None:
-                continue
-            bb = e.get_BoundingBox(None)
-            if bb is not None:
-                o = transform_outline(bb.Min, bb.Max, link_to_host, pad)
-                boxes.append((o.MinimumPoint, o.MaximumPoint))
+    for e in changed_elems:
+        bb = e.get_BoundingBox(None)
+        if bb is not None:
+            o = transform_outline(bb.Min, bb.Max, link_to_host, pad)
+            boxes.append((o.MinimumPoint, o.MaximumPoint))
     conc_out = []
     for e, f, t, _ in concrete:
         k = eid(e.Id)
@@ -688,9 +765,9 @@ def run(host, zone, old, new, link, rules_path, out_dir, template_path=None, tol
     with codecs.open(os.path.join(out_dir, 'contact_diff.json'), 'w', 'utf-8') as f:
         json.dump({'summary': summary, 'rows': out_rows}, f, indent=1, ensure_ascii=False)
     with codecs.open(os.path.join(out_dir, 'contact_diff.csv'), 'w', 'utf-8-sig') as f:
-        f.write('Status,Element Id,Category,Family,Type,Contact,Movement (mm),Changes,In contact with\n')
+        f.write('Status,Element Id,IfcGUID,Category,Family,Type,Contact,Movement (mm),Changes,In contact with\n')
         for r in out_rows:
-            cells = [r['status'], str(r['id']), r['category'], r['family'], r['type'],
+            cells = [r['status'], str(r['id']), r.get('guid', ''), r['category'], r['family'], r['type'],
                      r['contact'], str(r['move_mm'] or ''), ' | '.join(r['changes']), ' | '.join(r['concrete'])]
             f.write(','.join('"%s"' % (c or '').replace('"', '""') for c in cells) + '\n')
     if template_path:

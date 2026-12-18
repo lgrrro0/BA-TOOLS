@@ -236,7 +236,7 @@ $('q').oninput = render;
 function visibleRows() {
   const q = $('q').value.trim().toLowerCase();
   return rows.filter(r => rowLayerOn(r) && filters.contact.has(r.contact) &&
-    (!q || (r.family + ' ' + r.type + ' ' + r.id + ' ' + r.category + ' ' + r.concrete.join(' ')).toLowerCase().includes(q)));
+    (!q || (r.family + ' ' + r.type + ' ' + r.id + ' ' + (r.guid || '') + ' ' + r.category + ' ' + r.concrete.join(' ')).toLowerCase().includes(q)));
 }
 
 // selection keys: 'r:<id>' for changed elements, 'c:<id>' for concrete
@@ -289,7 +289,7 @@ function showInfo() {
     const [k] = sel, id = +k.slice(2);
     if (k[0] === 'r') {
       const r = rowById.get(id);
-      html = '<h3>' + esc(r.family) + '</h3><div class="sub">' + esc(r.type) + ' · ' + esc(r.category) + ' · Id ' + r.id + '</div>' +
+      html = '<h3>' + esc(r.family) + '</h3><div class="sub">' + esc(r.type) + ' · ' + esc(r.category) + ' · Id ' + r.id + (r.guid ? ' · IfcGUID ' + esc(r.guid) : '') + '</div>' +
         '<div style="margin-top:6px"><span class="st ' + r.status + '">' + r.status + '</span> · ' + r.contact + '</div>' +
         (r.changes.length ? '<ul>' + r.changes.map(c => '<li>' + esc(c) + '</li>').join('') + '</ul>' : '') +
         '<div style="margin-top:6px">In contact with:</div><ul>' +
