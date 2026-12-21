@@ -41,6 +41,8 @@ SETTINGS_SPEC = [
     ('exact_deg', 'Max angle for a direct dimension to a grid', 0.01, 'degrees'),
     ('min_grid_angle_deg', 'Min angle between the two grids used', 30.0, 'degrees'),
     ('search_radius_m', 'Search radius for nearby grids', 10.0, 'm in model'),
+    ('thick_main_deg', 'Thickened slabs: max angle of the main grid', 30.0, 'degrees'),
+    ('thick_min_len_ft', 'Thickened slabs: shorter ones get only the core', 3.0, 'ft in model'),
     ('grid_overall_mm', 'Grids: overall dimension, in from the grid heads', 5.0, 'mm on paper'),
     ('grid_chain_mm', 'Grids: chain dimension, in from the grid heads', 10.0, 'mm on paper'),
     ('tag_diag_mm', 'Tag leader, diagonal part (45 deg)', 6.0, 'mm on paper'),

@@ -46,6 +46,9 @@ Without them, the faces of the family as modelled give the sides; a side
 whose face was cut away in the view gets an invisible detail line. Round columns: from the grid (or the intersection)
 to the outer face, through an invisible line tangent to the circle.
 
+Thickened slabs (Structural Framing families) follow their own rules, see
+ba_autothick.
+
 Grids themselves are not dimensioned here (Grid Dimensions does that).
 """
 import math
@@ -62,7 +65,13 @@ ELEMENT_TYPES = [
     (u'Beams (Structural Framing)', [DB.BuiltInCategory.OST_StructuralFraming], 'Framing'),
     (u'Slabs (structural floors)', [DB.BuiltInCategory.OST_Floors], 'Slab'),
     (u'Foundations', [DB.BuiltInCategory.OST_StructuralFoundation], 'Foundation'),
+    (u'Thickened Slabs', [DB.BuiltInCategory.OST_StructuralFraming], 'Thickened'),
 ]
+
+# Structural Framing families with this text in their name are thickened slabs,
+# not beams: they have their own option and rules (ba_autothick)
+THICKENED_NAME = u'thickened slab'
+THICKENED_KEY = 'thickened'
 
 AUX_LEN_PAPER_MM = 1.0  # length of the helper detail lines (mm on paper)
 END_SEARCH_MM = 1000.0  # an end face is searched this far from the end of the location line
@@ -72,12 +81,26 @@ def category_map(chosen_labels):
     out = {}
     for label, cats, short in ELEMENT_TYPES:
         if label in chosen_labels:
+            if short == 'Thickened':
+                out[THICKENED_KEY] = short
+                continue
             for bic in cats:
                 out[C.eid(DB.ElementId(bic))] = short
     return out
 
 
+def is_thickened(elem):
+    try:
+        return (isinstance(elem, DB.FamilyInstance) and
+                C.eid(elem.Category.Id) == C.eid(DB.ElementId(DB.BuiltInCategory.OST_StructuralFraming)) and
+                THICKENED_NAME in elem.Symbol.FamilyName.lower())
+    except Exception:
+        return False
+
+
 def category_key(elem):
+    if is_thickened(elem):
+        return THICKENED_KEY
     try:
         return C.eid(elem.Category.Id) if elem.Category else None
     except Exception:
@@ -200,7 +223,7 @@ class ElemInfo(object):
         self.elem = elem
         self.cat = cat
         self.id = C.eid(elem.Id)
-        self.linear = cat in ('Wall', 'Framing')
+        self.linear = cat in ('Wall', 'Framing', 'Thickened')
         self.hull = []
         self.center = None
         self.e1 = None              # main axis (length for walls and beams)

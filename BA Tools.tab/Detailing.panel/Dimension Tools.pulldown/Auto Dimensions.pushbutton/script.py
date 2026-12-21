@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
 """Dimensions, tags and annotations for the active plan view, in one run.
 
-v8
+v9
 Dimension: grids (overall and chain in from the heads, made first), structural
   columns, walls, beams and structural slabs, against the grids of the view.
-  Distances follow the view scale; values that do not fit slide outside.
+  Thickened slabs are dimensioned from their core and their free ends, and
+  are never tagged. Distances follow the view scale; values that do not fit slide outside.
 Tag: columns, walls, beams, slabs and foundations. Horizontal, with a leader
   from a free corner (slabs: centered inside, aside with a leader when the tag
   does not fit). The tag type of each category is set in Tag types... and
@@ -40,6 +41,7 @@ import ba_autodim as AD
 import ba_autodim_common as C
 import ba_autotag as AT
 import ba_autoslab as AS
+import ba_autothick as TH
 import ba_autogrid as AG
 import ba_overlaps as OV
 import ba_annotate as AN
@@ -469,14 +471,25 @@ def main():
         first_batch, second_batch = [], []
         if dim_elements:
             t = C.start_transaction(doc, u'Auto Dimensions', handler)
+            thick = [ei for ei in dim_elements if ei.cat == 'Thickened']
+            if thick:
+                TH.mark_segments(grids)
+                TH.prepare(doc, view, frame, thick, settings)
             for ei in dim_elements:
                 try:
-                    res, case = AD.dimension_element(builder, planner, ei, pending)
+                    if ei.cat == 'Thickened':
+                        res, case = TH.dimension(builder, grids, ei, thick)
+                    else:
+                        res, case = AD.dimension_element(builder, planner, ei, pending)
                 except Exception as ex:
                     res, case = [('error', u'unexpected error: %s' % ex)], u'-'
                 rows.append((ei, case, res))
             t.Commit()
             first_batch = list(builder.created)
+            if thick:
+                t = C.start_transaction(doc, u'Auto Dimensions (check)', handler)
+                TH.drop_wrong(doc, first_batch)
+                t.Commit()
             # values in a separate transaction: moving values and dimensions in
             # the same transaction that created them made Revit reject every
             # dimension ("references no longer parallel") during the tests
